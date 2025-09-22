@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Notizen — Single File</title>
+  <style>
+    :root{--bg:#f6f7fb;--card:#ffffff;--muted:#6b7280;--accent:#0ea5a4;--danger:#ef4444}
+    *{box-sizing:border-box}
+    html,body,#app{height:100%;}
+    body{margin:0;font-family:Inter,ui-sans-serif,system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; background:var(--bg);color:#0f172a}
+    .wrap{max-width:1100px;margin:18px auto;padding:16px}
+    header{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-bottom:12px}
+    h1{font-size:20px;margin:0}
+    .controls{display:flex;gap:8px;align-items:center}
+    button{background:var(--card);border:1px solid rgba(15,23,42,0.06);padding:8px 10px;border-radius:10px;cursor:pointer}
+    button.secondary{background:transparent;border:1px dashed rgba(15,23,42,0.06)}
+    .grid{display:grid;grid-template-columns:320px 1fr;gap:12px}
+
+    /* Sidebar */
+    .sidebar{background:var(--card);padding:12px;border-radius:12px;min-height:60vh;display:flex;flex-direction:column}
+    .search{display:flex;gap:8px;margin-bottom:8px}
+    .search input{flex:1;padding:8px;border-radius:8px;border:1px solid rgba(15,23,42,0.06)}
+    .filters{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+    .notes-list{overflow:auto}
+    .note-item{padding:10px;border-radius:8px;display:flex;justify-content:space-between;gap:8px;align-items:flex-start;margin-bottom:8px;cursor:pointer}
+    .note-item.active{outline:2px solid rgba(14,165,164,0.12);background:linear-gradient(90deg, rgba(14,165,164,0.03), transparent)}
+    .note-title{font-weight:600}
+    .note-meta{font-size:12px;color:var(--muted)}
+    .tag{font-size:11px;padding:4px 8px;border-radius:999px;background:#eef2f2;margin-left:6px}
+
+    /* Editor */
+    .editor{background:var(--card);padding:12px;border-radius:12px;min-height:60vh;display:flex;flex-direction:column}
+    .title-row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+    .title-row input{flex:1;padding:10px;border-radius:8px;border:1px solid rgba(15,23,42,0.06);font-weight:600}
+    .split{display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:1;min-height:40vh}
+    textarea{width:100%;height:100%;padding:10px;border-radius:8px;border:1px solid rgba(15,23,42,0.06);resize:none;font-family:inherit}
+    .preview{background:#fbfdff;border-radius:8px;padding:10px;border:1px solid rgba(15,23,42,0.03);overflow:auto}
+    .meta-row{display:flex;gap:8px;align-items:center;margin-top:8px}
+    .small{font-size:12px;color:var(--muted)}
+
+    footer{margin-top:12px;text-align:center;color:var(--muted);font-size:13px}
+
+    /* Responsive */
+    @media (max-width:800px){
+      .grid{grid-template-columns:1fr;}
+      .split{grid-template-columns:1fr}
+    }
+
+  </style>
+</head>
+<body>
+  <div id="app" class="wrap">
+    <header>
+      <h1>Notizen (Single‑File)</h1>
+      <div class="controls">
+        <button id="newBtn">Neue Notiz</button>
+        <button id="exportBtn">Export</button>
+        <button id="importBtn" class="secondary">Import</button>
+        <input id="fileInput" type="file" accept="application/json" style="display:none" />
+      </div>
+    </header>
+
+    <main class="grid">
+      <aside class="sidebar">
+        <div class="search">
+          <input id="search" placeholder="Suchen (Titel, Text, Tags)" />
+          <button id="pinFilter" title="Nur angepinnte">📌</button>
+        </div>
+        <div class="filters">
+          <label class="small">Tag:</label>
+          <input id="tagFilter" placeholder="z.B. wichtig" style="padding:6px;border-radius:8px;border:1px solid rgba(15,23,42,0.06)" />
+        </div>
+        <div class="notes-list" id="notesList"></div>
+      </aside>
+
+      <section class="editor">
+        <div class="title-row">
+          <input id="noteTitle" placeholder="Titel" />
+          <button id="pinBtn" title="Anpinnen">📌</button>
+          <button id="duplicateBtn" title="Duplizieren">⎘</button>
+          <button id="deleteBtn" title="Löschen" style="background:transparent;border:1px solid rgba(239,68,68,0.12)">🗑</button>
+        </div>
+
+        <div class="split">
+          <textarea id="noteContent" placeholder="Schreibe Markdown (einfach)"></textarea>
+          <div>
+            <div class="small" style="margin-bottom:6px">Vorschau</div>
+            <div id="preview" class="preview"></div>
+          </div>
+        </div>
+
+        <div class="meta-row">
+          <div class="small">Tags (Komma‑getrennt):</div>
+          <input id="tagsInput" placeholder="z.B. wichtig, privat" style="padding:6px;border-radius:8px;border:1px solid rgba(15,23,42,0.06);flex:1" />
+          <div id="updatedAt" class="small"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer>Deine Notizen werden lokal im Browser gespeichert (localStorage). Exportiere regelmäßig zur Sicherung.</footer>
+  </div>
+
+  <script>
+    (function(){
+      const STORAGE_KEY = 'notizen_v1_singlefile';
+      const qs = (s)=>document.querySelector(s);
+      const newBtn = qs('#newBtn');
+      const exportBtn = qs('#exportBtn');
+      const importBtn = qs('#importBtn');
+      const fileInput = qs('#fileInput');
+      const notesList = qs('#notesList');
+      const searchInput = qs('#search');
+      const tagFilter = qs('#tagFilter');
+      const pinFilter = qs('#pinFilter');
+
+      const titleEl = qs('#noteTitle');
+      const contentEl = qs('#noteContent');
+      const previewEl = qs('#preview');
+      const tagsEl = qs('#tagsInput');
+      const pinBtn = qs('#pinBtn');
+      const duplicateBtn = qs('#duplicateBtn');
+      const deleteBtn = qs('#deleteBtn');
+      const updatedAtEl = qs('#updatedAt');
+
+      let notes = [];
+      let activeId = null;
+      let showOnlyPinned = false;
+
+      // --- utils ---
+      function uid(){return Math.random().toString(36).slice(2,9)}
+      function now(){return Date.now()}
+      function save(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(notes)); }
+      function load(){ try{ const raw = localStorage.getItem(STORAGE_KEY); notes = raw ? JSON.parse(raw) : []; }catch(e){notes=[]} }
+
+      // very small markdown -> html converter (headings, bold, italic, code, links, paragraphs, lists)
+      function mdToHtml(md){
+        if(!md) return '';
+        // escape
+        const esc = md.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+        // code blocks ```
+        let html = esc.replace(/```([\s\S]*?)```/g, function(m,code){ return '<pre><code>'+code.replace(/</g,'&lt;')+'</code></pre>'; });
+        // headings
+        html = html.replace(/^###### (.*$)/gim,'<h6>$1</h6>')
+                   .replace(/^##### (.*$)/gim,'<h5>$1</h5>')
+                   .replace(/^#### (.*$)/gim,'<h4>$1</h4>')
+                   .replace(/^### (.*$)/gim,'<h3>$1</h3>')
+                   .replace(/^## (.*$)/gim,'<h2>$1</h2>')
+                   .replace(/^# (.*$)/gim,'<h1>$1</h1>');
+        // bold and italic and inline code
+        html = html.replace(/\*\*(.*?)\*\*/g,'<strong>$1</strong>')
+                   .replace(/\*(.*?)\*/g,'<em>$1</em>')
+                   .replace(/`([^`]+)`/g,'<code>$1</code>');
+        // links [text](url)
+        html = html.replace(/\[(.*?)\]\((https?:\/\/[^)]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
+        // unordered lists: lines starting with - or *
+        html = html.replace(/(^|\n)([ \t]*[-\*] .+(\n[ \t]*[-\*] .+)*)/g, function(m, before, group){
+          const items = group.trim().split(/\n/).map(l=>l.replace(/^[ \t]*[-\*] /,''));
+          return before+'<ul><li>'+items.join('</li><li>')+'</li></ul>';
+        });
+        // paragraphs: split by two newlines
+        html = html.split(/\n\n+/).map(function(para){
+          // already a block element?
+          if(/^<h|^<ul|^<pre|^<h1|^<h2|^<h3|^<h4|^<h5|^<h6/.test(para.trim())) return para;
+          return '<p>'+para.replace(/\n/g,'<br>')+'</p>'
+        }).join('\n');
+        return html;
+      }
+
+      function renderList(){
+        const q = searchInput.value.trim().toLowerCase();
+        const tagQ = tagFilter.value.trim().toLowerCase();
+        notes.sort((a,b)=> (b.pinned - a.pinned) || (b.updatedAt - a.updatedAt));
+        notesList.innerHTML = '';
+        const filtered = notes.filter(n=>{
+          if(showOnlyPinned && !n.pinned) return false;
+          if(tagQ){ if(!(n.tags||[]).some(t=>t.toLowerCase()===tagQ)) return false; }
+          if(q){ const hay = (n.title+' '+n.content+' '+(n.tags||[]).join(' ')).toLowerCase(); return hay.includes(q); }
+          return true;
+        });
+        if(filtered.length===0){ notesList.innerHTML = '<div style="color:var(--muted);padding:10px">Keine Notizen</div>'; return }
+        filtered.forEach(n=>{
+          const el = document.createElement('div'); el.className='note-item'; if(n.id===activeId) el.classList.add('active');
+          el.innerHTML = '<div style="flex:1"><div class="note-title">'+escapeHtml(n.title||'Unbenannt')+'</div><div class="note-meta">'+(n.preview || truncate(n.content,80))+'</div></div><div style="text-align:right"><div class="note-meta">'+(n.pinned? '📌':'' )+'</div><div class="note-meta">'+new Date(n.updatedAt).toLocaleString()+'</div></div>';
+          el.addEventListener('click', ()=>{ setActive(n.id); });
+          notesList.appendChild(el);
+        });
+      }
+
+      function setActive(id){ activeId=id; const n = notes.find(x=>x.id===id); if(!n) return; titleEl.value=n.title; contentEl.value=n.content; tagsEl.value=(n.tags||[]).join(', '); pinBtn.textContent = n.pinned? '📌':'📍'; updatedAtEl.textContent = 'Aktualisiert: '+new Date(n.updatedAt).toLocaleString(); renderPreview(); renderList(); }
+
+      function truncate(s,len){ if(!s) return ''; return s.length>len? s.slice(0,len-1)+'…': s }
+      function escapeHtml(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+      // --- actions ---
+      function createNote(template){ const n = { id: uid(), title: template?.title || 'Neue Notiz', content: template?.content||'', tags: template?.tags||[], pinned: template?.pinned||false, updatedAt: now(), }; notes.unshift(n); save(); setActive(n.id); renderList(); }
+      function updateActive(patch){ const idx = notes.findIndex(n=>n.id===activeId); if(idx===-1) return; notes[idx] = Object.assign({}, notes[idx], patch, {updatedAt: now()}); save(); setActive(notes[idx].id); }
+      function deleteActive(){ if(!activeId) return; const idx = notes.findIndex(n=>n.id===activeId); if(idx===-1) return; if(!confirm('Notiz löschen?')) return; notes.splice(idx,1); save(); activeId = notes.length? notes[0].id : null; if(activeId) setActive(activeId); else { titleEl.value=''; contentEl.value=''; tagsEl.value=''; previewEl.innerHTML=''; updatedAtEl.textContent=''; renderList(); } }
+      function duplicateActive(){ const n = notes.find(n=>n.id===activeId); if(!n) return; createNote({title: n.title+' (Kopie)', content: n.content, tags: [...(n.tags||[])], pinned:false}); }
+
+      // preview
+      function renderPreview(){ previewEl.innerHTML = mdToHtml(contentEl.value); }
+
+      // export/import
+      function exportNotes(){ const blob = new Blob([JSON.stringify(notes, null, 2)], {type:'application/json'}); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href=url; a.download = 'notizen-export-'+(new Date().toISOString().slice(0,19))+'.json'; a.click(); URL.revokeObjectURL(url); }
+      function importFile(file){ const reader = new FileReader(); reader.onload = (e)=>{ try{ const data = JSON.parse(e.target.result); if(Array.isArray(data)){ const imported = data.map(d=>Object.assign({}, d, { id: d.id||uid() })); notes = imported.concat(notes); save(); renderList(); alert('Import abgeschlossen: '+imported.length+' Notizen'); } else { alert('Datei enthält keine Notizliste (Array).') } }catch(err){ alert('Fehler beim Einlesen: '+err.message) } }; reader.readAsText(file); }
+
+      // events
+      newBtn.addEventListener('click', ()=>createNote());
+      exportBtn.addEventListener('click', exportNotes);
+      importBtn.addEventListener('click', ()=>fileInput.click());
+      fileInput.addEventListener('change', (e)=>{ const f = e.target.files[0]; if(f) importFile(f); e.target.value=''; });
+
+      searchInput.addEventListener('input', renderList);
+      tagFilter.addEventListener('input', renderList);
+      pinFilter.addEventListener('click', ()=>{ showOnlyPinned = !showOnlyPinned; pinFilter.style.background = showOnlyPinned? '#e6fffe':'transparent'; renderList(); });
+
+      contentEl.addEventListener('input', ()=>{ renderPreview(); updateActive({ content: contentEl.value }); });
+      titleEl.addEventListener('input', ()=>{ updateActive({ title: titleEl.value }); });
+      tagsEl.addEventListener('input', ()=>{ const tags = tagsEl.value.split(',').map(t=>t.trim()).filter(Boolean); updateActive({ tags }); });
+      pinBtn.addEventListener('click', ()=>{ const n = notes.find(x=>x.id===activeId); if(!n) return; updateActive({ pinned: !n.pinned }); });
+      deleteBtn.addEventListener('click', deleteActive);
+      duplicateBtn.addEventListener('click', duplicateActive);
+
+      // init
+      load(); if(!notes || notes.length===0){ createNote({ title: 'Willkommen', content: 'Dies ist Deine erste Notiz. Schreibe Markdown — Überschriften mit #, **fett**, *kursiv*, `Code`.\n\nExportiere die Notizen für ein Backup.' }); }
+      activeId = notes[0]?.id || null; if(activeId) setActive(activeId); renderList(); renderPreview();
+
+      // expose for debugging
+      window.__notizen = { notes, save, load };
+    })();
+  </script>
+</body>
+</html>
